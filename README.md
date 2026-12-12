@@ -1,27 +1,11 @@
 [English Version](README_en.md)
 
-# zinna-IME
+# ZinnexIME
 
 Android 向けオープンソース日本語 IME。変換エンジンに [mozc](https://github.com/google/mozc) を
 ネイティブ組み込みし、フリック / QWERTY 入力・配列/テーマのカスタマイズに対応する。
 
-名前とアイコンはヒャクニチソウ (百日草, *Zinnia*) から。アイコンは
-`scripts/gen_launcher_icon.py` が花の記述一つからベクタとラスタの両方を生成する。
-
 完全オフライン動作変換は端末内の `libmozc.so` と同梱辞書 `mozc.data` のみで完結する。
-`AndroidManifest.xml` に `uses-permission` は一つも無く、ネットワークに出る手段が存在しない。
-
-0.0.1〜0.0.9はOpenAlpha
-0.1.0〜0.9.xはOpenBeta
-1.0.0から安定とする予定
-
-# 寄付
-継続的な開発の………いや僕の一杯のコーヒーのために寄付してくれるとありがたいです。
-我儘なことに決済手段をXMRとLTCしか受付けてませんが、Cypherpunkのみなさんですから…
-
-XMR:83kVmZuxUBzDUnhAiJM8LLDH2sdWiJ6Zi7t7XkF3AK7CQB6ervBetQx2rR7apYHKSySbRFDwF1n7BhpJEu598pau1SJRhyv
-
-LTC:ltcmweb1qqd974nfw2hn2hua5mefltrxe3yeunceqqwd4je76q9pqmw48q0nz2qel738v9anp6rj2mx3yrttwrfjhrsr2p05s6vp98w203u7nk2afucg330wq
 
 ## ビルド
 
@@ -283,10 +267,12 @@ mozc は履歴を元から暗号化しているが、Android が継承してし�
 
 ## ライセンス
 
-- 本体: Apache License 2.0
+- 本体: GNU General Public License v3.0 (GPL-3.0)
+- `zinna-ime` 由来のコード: Apache License 2.0 の条件および著作権表示を維持
 - `third_party/mozc`: BSD 3-Clause (Google Inc.)
-- 同梱辞書 `mozc.data`: mozc OSS 辞書由来。構成要素ごとのライセンスは
-  上流の `data/dictionary_oss/README.txt` を参照
+- 同梱辞書 `mozc.data`: mozc OSS 辞書由来。構成要素ごとのライセンスは上流の `data/dictionary_oss/README.txt` を参照
 - 同梱アイコン: [Bootstrap Icons](https://icons.getbootstrap.com), MIT
 
-同梱辞書の条件を含む全文は [NOTICE](NOTICE) を参照。
+本プロジェクトで新たに作成したコードおよび改変したコードには、GPL-3.0 の配布条件を適用します。ただし、既存コードおよび第三者コンポーネントに適用される元のライセンス条件も引き続き尊重します。
+
+同梱辞書の条件を含む全文は [NOTICE](NOTICE) および各コンポーネントのライセンス文書を参照してください。
