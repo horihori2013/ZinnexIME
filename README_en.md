@@ -1,36 +1,21 @@
-[日本語版 (Japanese)](README.md)
+[日本語版](README.md)
 
-# zinna-IME
+# ZinnexIME
 
-An open-source Japanese input method for Android. Conversion is [mozc](https://github.com/google/mozc)
-built natively into the app; input is flick, qwerty, or one of each, and layouts and themes are
-data the user can replace.
+An open-source Japanese IME for Android. It integrates [Mozc](https://github.com/google/mozc) natively as its conversion engine and supports flick and QWERTY input, customizable layouts, and themes.
 
-Named after the zinnia `scripts/gen_launcher_icon.py` generates both the vector
-and the raster icons from a single description of the flower.
+The IME works entirely offline. Kana-to-kanji conversion is performed locally using `libmozc.so` and the bundled dictionary `mozc.data`.
 
-Fully offline. Conversion runs entirely against the on-device `libmozc.so` and the bundled
-`mozc.data`. `AndroidManifest.xml` declares no `uses-permission` at all, so there is no route to
-the network even if a future dependency wanted one.
-
-Versioning: 0.0.1–0.0.9 is open alpha, 0.1.0–0.9.x open beta, 1.0.0 the first stable release.
-
-# Donations
-​Donations for ongoing development... actually, no, if you could just buy me a cup of coffee, I'd really appreciate it.
-Selfishly enough, I only accept XMR and LTC, but hey, you're all Cypherpunks, so...
-​XMR: 83kVmZuxUBzDUnhAiJM8LLDH2sdWiJ6Zi7t7XkF3AK7CQB6ervBetQx2rR7apYHKSySbRFDwF1n7BhpJEu598pau1SJRhyv
-LTC: ltcmweb1qqd974nfw2hn2hua5mefltrxe3yeunceqqwd4je76q9pqmw48q0nz2qel738v9anp6rj2mx3yrttwrfjhrsr2p05s6vp98w203u7nk2afucg330wq
-
-## Building
+## Build
 
 ### Requirements
 
 - JDK 17 or later
-- Python 3.12 or later (required by mozc's build scripts)
-- [bazelisk](https://github.com/bazelbuild/bazelisk) or bazel
+- Python 3.12 or later (required by Mozc's build scripts)
+- [Bazelisk](https://github.com/bazelbuild/bazelisk) or Bazel
 - Android SDK (platform 35 / build-tools 35.0.0)
 
-### Steps
+### Instructions
 
 ```bash
 git clone --depth 1 https://github.com/google/mozc.git third_party/mozc
@@ -40,256 +25,307 @@ git clone --depth 1 https://github.com/google/mozc.git third_party/mozc
 python3 scripts/gen_flick_layout.py
 python3 scripts/gen_qwerty_layout.py
 
-# Fetch the bundled supplementary dictionaries (build time only; the app never uses the network)
 ./scripts/fetch_dictionaries.sh
 
 echo "sdk.dir=$ANDROID_HOME" > local.properties
 ./gradlew :app:assembleDebug
 ```
 
-`scripts/build_mozc.sh` invokes bazel twice, and the split is not incidental: `mozc.data` is an
-architecture-independent blob produced by host tools, and those host tools are marked incompatible
-under `--config oss_android`. Asking for both in one command fails during analysis.
+`scripts/build_mozc.sh` invokes Bazel twice. This is necessary because `mozc.data` is an architecture-independent data blob generated using host tools, while those host tools are marked as incompatible under `--config oss_android`. Requesting both outputs in a single Bazel invocation would therefore fail during the analysis phase.
 
-## Layout of the repository
+## Project Structure
 
-```
-app/       the input method — InputMethodService, keyboard views, settings
-mozc/      wrapper around the native engine — JNI shim, generated protobuf, libmozc.so, mozc.data
-patches/   what we change in third_party/mozc, applied at build time
-scripts/   native builds, layout and icon generation, dictionary fetching
-third_party/mozc/       upstream checkout (gitignored)
+```text
+app/                 Main IME — InputMethodService, keyboard views, settings
+mozc/                Native Mozc wrapper — JNI shim, generated protobufs, libmozc.so, mozc.data
+patches/             Modifications to third_party/mozc, applied during build
+scripts/             Native builds, layout/icon generation, dictionary retrieval
+third_party/mozc/    Upstream checkout (gitignored)
 ```
 
-### The boundary with mozc
+### Interface with Mozc
 
-Upstream's `android/jni/mozcjni.cc` exports exactly one symbol:
+The upstream `android/jni/mozcjni.cc` exports only one symbol:
 
-```
+```text
 Java_com_google_android_apps_inputmethod_libs_mozc_session_MozcJNI_initialize
 ```
 
-which registers the remaining natives through `RegisterNatives`. That pins the Java class name to
-`com.google.android.apps.inputmethod.libs.mozc.session.MozcJNI`. Rather than rename it upstream,
-a shim class of that exact name lives here (`mozc/src/main/java/.../MozcJNI.java`). Application
-code never touches it; everything goes through `dev.oss.ime.mozc.MozcEngine`, which owns the
-lifecycle and the threading rules.
+This entry point registers all remaining methods through `RegisterNatives`. As a result, the Java-side class name is fixed to:
 
-Changes to mozc itself live in `patches/` and are applied by `scripts/build_mozc.sh`, which checks
-each one first so a re-run on an already-patched tree is a no-op rather than an error. The checkout
-stays otherwise pristine and can be re-pointed at a newer upstream.
+`com.google.android.apps.inputmethod.libs.mozc.session.MozcJNI`
 
-| Patch                                      | What it does                                                   |
-| ------------------------------------------ | -------------------------------------------------------------- |
-| `0001-rule-based-typing-correction`        | Adds a typo-correction model where OSS mozc ships a stub       |
-| `0002-android-keystore-profile-encryption` | Encrypts mozc's own profile under an Android Keystore key      |
-| `0003-trim-jni-output`                     | Drops the parts of each response that never cross into the app |
-| `0004-left-context-particle-ranking`       | Uses the committed text to the left when ranking               |
+Rather than modifying Mozc itself, this project provides a shim class with that exact name:
 
-### Flick input and the contract with mozc
+`mozc/src/main/java/.../MozcJNI.java`
 
-The keyboard does not send kana. mozc's `FLICK_TO_HIRAGANA` table maps ASCII table keysnto
-kana (`1`→あ, `_`→い, `*` cycles dakuten and small forms), and that table is what implements the
-dakuten rules and the small-kana rules. Sending kana directly would bypass all of it, so the layout
-JSON stores *table keys* and lets mozc compose.
+Application code does not access the shim directly. Instead, it goes through `dev.oss.ime.mozc.MozcEngine`, which handles lifecycle management and thread safety.
 
-Writing that mapping by hand fails in a way that looks like "one flick direction does nothing", so
-`scripts/gen_flick_layout.py` generates it from upstream's `data/preedit/*.tsv` and validates the
-values.
+All modifications to Mozc itself are kept in `patches/` and applied by `scripts/build_mozc.sh`.
 
-The table alone is not enough: it decides what a keystroke transliterates to, while
-`CompositionMode` decides whether conversion then runs over the result. Leaving a latin plane in
-HIRAGANA mode produces kanji candidates for "abc".
+Before applying patches, the script runs `git apply --check`. This makes repeated execution against an already-patched tree a no-op rather than an error.
 
-| Plane          | Table                                  | CompositionMode |
-| -------------- | -------------------------------------- | --------------- |
-| kana (flick)   | `FLICK_TO_HIRAGANA` (13)               | `HIRAGANA`      |
-| latin (flick)  | `TOGGLE_FLICK_TO_HALFWIDTHASCII` (17)  | `HALF_ASCII`    |
-| symbols/digits | `TOGGLE_FLICK_TO_NUMBER` (42)          | `HIRAGANA`      |
-| kana (qwerty)  | `QWERTY_MOBILE_TO_HIRAGANA` (20)       | `HIRAGANA`      |
-| latin (qwerty) | `QWERTY_MOBILE_TO_HALFWIDTHASCII` (22) | `HALF_ASCII`    |
+Apart from these patches, the checkout remains untouched, making it possible to update from upstream.
 
-Repeated presses of the same key repeat the character rather than cycling through it. The 12-key
-planes reach every letter and symbol by flick, so mozc's toggling only ever got in the way of
-typing ああ or 11; the client ends it with `STOP_KEY_TOGGLING` when the same table key arrives
-twice. The dakuten key is exempt, because its は→ば→ぱ cycle *is* that toggling.
+| Patch | Description |
+|---|---|
+| `0001-rule-based-typing-correction` | Adds a rule-based typing correction model, which is stubbed out in the OSS version |
+| `0002-android-keystore-profile-encryption` | Encrypts Mozc's own profile using an Android Keystore key |
+| `0003-trim-jni-output` | Removes parts of responses that are not passed to the application |
+| `0004-left-context-particle-ranking` | Uses confirmed left-side context to influence candidate ranking |
 
-### Keyboard styles
+### Flick Input and the Mozc Contract
 
-The kana and latin halves are chosen independently: flick for both, qwerty for both, or kana on the
-flick pad with the alphabet on qwerty. The layouts each point inside their own family, and
-`KeyboardStyle` redirects the plane-switch keys according to the setting. Symbol pages are
-deliberately never redirected — they are reached from within a family, and sending qwerty's `?123`
-to the flick number pad would be a plane switch nobody asked for.
+The keyboard does not send kana characters directly.
 
-### Bundled dictionaries
+Mozc's `FLICK_TO_HIRAGANA` table is a mapping from ASCII key inputs to kana (`1` → あ, `_` → い, `*` → dakuten/small-kana cycling). Both dakuten handling and small-kana conversion are implemented by this table.
 
-[dic-nico-intersection-pixiv](https://github.com/ncaq/dic-nico-intersection-pixiv) (titles appearing
-in both Niconico Pedia and Pixiv Encyclopedia) ships as standard, alongside
-[google-ime-user-dictionary-ja-en](https://github.com/KEINOS/google-ime-user-dictionary-ja-en)
-(katakana loanword to English spelling), so ぶらっく offers *black*.
+Sending kana directly would bypass all of these mechanisms. Therefore, the layout JSON must send the appropriate key codes and let Mozc compose the kana.
 
-The second one is derived from EDICT, which is a *translation* dictionary, and that mixes two very
-different things: ぶらっく → black is wanted, くろ → black is not, and そ → "5th note in the tonic
-solfa representation of the diatonic scale" is certainly not. `scripts/filter_katakana_english.py`
-keeps only the transliterations, by a phonetic test — Japanese cannot end a syllable on most
-consonants, so writing an English word in kana forces a vowel in after each one, and throwing those
-vowels away lines the consonants up (`burakku` → b r k k → `brk`; `black` → b l k → `brk`). A
-translation has no such relationship. That drops about 10,000 of 37,000 entries.
+Manually writing this mapping is error-prone and can result in certain flick directions silently doing nothing. To prevent this, `scripts/gen_flick_layout.py` generates the mapping directly from upstream `data/preedit/*.tsv` files and validates the resulting values.
 
-Both are fetched at build time by `scripts/fetch_dictionaries.sh` and shipped inside the APK.
+The mapping table alone is not sufficient. The composition mode must also be switched accordingly.
 
-They are imported as a user dictionaryather than baked into `mozc.data`. Putting them in the
-system dictionary would mean patching mozc's bazel dictionary sources, and replacing a dictionary
-then means rebuilding 18 MB of native data instead of swapping an asset. The import runs once in
-the background on first launch; `IMPORT_USER_DICTIONARY` handles parsing, replacing the
-same-named dictionary, reloading and saving.
+The table determines which character each key produces, while `CompositionMode` determines whether conversion is performed. If the alphanumeric input mode remains in `HIRAGANA`, input such as `"abc"` may produce kanji conversion candidates.
 
-### The user's own dictionary
+| Input mode | Table | CompositionMode |
+|---|---|---|
+| Kana (Flick) | `FLICK_TO_HIRAGANA` (13) | `HIRAGANA` |
+| Alphanumeric (Flick) | `TOGGLE_FLICK_TO_HALFWIDTHASCII` (17) | `HALF_ASCII` |
+| Symbols / Numbers | `TOGGLE_FLICK_TO_NUMBER` (42) | `HIRAGANA` |
+| Kana (QWERTY) | `QWERTY_MOBILE_TO_HIRAGANA` (20) | `HIRAGANA` |
+| Alphanumeric (QWERTY) | `QWERTY_MOBILE_TO_HALFWIDTHASCII` (22) | `HALF_ASCII` |
 
-Settings → user dictionary adds, edits and removes words one at a time, with a part of speech
-chosen from the 45 that mozc accepts in TSV.
+When the same key is pressed repeatedly, the same character is entered continuously instead of cycling through alternatives.
 
-There is no per-word API: `SEND_USER_DICTIONARY_COMMAND` is reserved, and the only way in is
-`IMPORT_USER_DICTIONARY`, which replaces a whole dictionary by name. So the authoritative list is
-kept locally and pushed again in full after every edit. At the size of a personal dictionary the
-rewrite costs nothing, and add, edit and delete all become the same operation — pushing an empty
-body deletes the dictionary.
+All characters and symbols on the 12-key layout are accessible through flick gestures, so Mozc's default toggle behavior would only get in the way when typing sequences such as `ああ` or `11`.
 
-### Typo correction
+To prevent this, `STOP_KEY_TOGGLING` is used when consecutive inputs use the same table key.
 
-OSS mozc has none. Upstream leaves the predictor's wiring in place — it calls
-`SupplementalModelInterface::CorrectComposition`, looks the corrected reading up and marks the
-result `TYPING_CORRECTION` — but keeps the model itself internal, so an OSS build gets a
-`SupplementalModelStub` that always returns `nullopt`.
+The dakuten key is excluded because its cycling behavior (は → ば → ぱ) relies on that very toggle mechanism.
 
-`patches/0001` adds a `TypingCorrectionModel` in its place and touches nothing else. It generates
-three kinds of hypothesis:
+### Input Methods
 
-| Kind                                               | Example    |
-| -------------------------------------------------- | ---------- |
-| Flick direction slip (wrong vowel on the same key) | ありがとお ありがと |
-| Dropped っ                                          | がこ→ がう     |
-| Adjacent transposition                             | にほんこ 日本語   |
+Kana and alphanumeric input methods can be configured independently.
 
-Distance is measured on the *physical* key geometry, so a slip is ranked by how far the finger
-actually was from the intended direction. `scripts/gen_flick_layout.py` emits that geometry
-alongside the layouts, which is what keeps the two in step.
+The following combinations are supported:
 
-Mistaken or missing dakuten, handakuten and small kana are not corrected here.
-`kana_modifier_insensitive_conversion` absorbs those, and it costs nothing extra because it widens
-an existing dictionary lookup rather than adding one.
+- Flick for both kana and alphanumeric input
+- QWERTY for both
+- Flick for kana and QWERTY for alphanumeric input
 
-The hypothesis budget is six.he caller runs the full unigram / realtime / bigram / number
-aggregation for every corrected reading, which measured at roughly 5 ms each on a desktop, so
-twelve made prediction six times slower. They are ranked by plausibility rather than by generation
-order: first-come ordering starved whichever generator ran last, and one of がう orりがとwodays be missing.
+Layout JSON files always refer to layouts within their own input family. Switching between keyboard styles is handled by `KeyboardStyle`, which selects the appropriate layout based on the user's settings.
 
-Both `Config.use_typing_correction` and `use_kana_modifier_insensitive_conversion` default to off,
-so the client turns them on with `SET_CONFIG`.
+The symbol layout is intentionally not replaced during this process. The symbol layout is accessed from within each keyboard family, so switching from QWERTY's `?123` key to a flick-style numeric keypad would be an unexpected layout change.
 
-### Candidate order
+### Additional Dictionaries
 
-Candidates are shown in four bands, and the order within each band is left exactly as the engine
-produced it:
+The following dictionaries are bundled by default:
 
-1. exact conversions from mozc
-2. exact conversions from the bundled and user dictionaries
-3. mozc's predictions
-4. the dictionaries' predictions
+- [dic-nico-intersection-pixiv](https://github.com/ncaq/dic-nico-intersection-pixiv): Entries shared between the Japanese Nico Nico Encyclopedia and Pixiv Encyclopedia.
+- [google-ime-user-dictionary-ja-en](https://github.com/KEINOS/google-ime-user-dictionary-ja-en): Katakana-to-English spelling mappings.
 
-mozc's mobile prediction otherwise mixes conversions of what was typed with predictions about text
-still to come, and ranks them together by cost — so typing でんわ offered 電話番号 above 電話. Which
-band a candidate belongs to comes from `all_candidate_words`: `key` is set only when the
-candidate's reading differs from the composition, and the `USER_DICTIONARY` attribute marks the
-words the user supplied.
+The latter allows typing `ぶらっく` to produce `black`.
 
-### Left context
+However, this dictionary is derived from EDICT translations, meaning it contains entries of two fundamentally different types.
 
-The text already committed to the left of the cursor is handed to mozc as
-`Context.preceding_text`, which it turns into a history segment and ranks against.
+For example:
 
-Upstream only reconstructs that history for numbers and ASCIIa Japanese word to the left is
-discarded, which is the common case on a phone and means most phrases are converted from a standing
-start. `patches/0004` extends it to kanji and katakana, and adds a rewriter that promotes a
-candidate beginning with a particle when the phrase to the left is noun-like — 東京 followed by
-にいきます was converting to に活きます, and 彼 followed by になった to 担った.
+- `ぶらっく` → `black` is useful.
+- `くろ` → `black` is not necessarily desirable.
+- `そ` → `5th note in the tonic solfa representation of the diatonic scale` is clearly undesirable.
 
-It is deliberately conservative: it only promotes a candidate the converter already ranked near the
-top, so it settles a close call rather than inventing an answer. Trailing hiragana is not treated as
-a noun, because a hiragana run at the end of committed text is usually a particle or an inflection.
+`scripts/filter_katakana_english.py` filters the dictionary to retain phonetic transliterations only.
 
-Password fields are sent the field type and no text at all.
+The filtering is based on phonology. Japanese syllables cannot normally end in bare consonants, so writing English words in katakana necessarily introduces vowels.
 
+Removing these inserted vowels allows the consonants to be compared:
 
-## Customisation
+- `burakku` → b r k k → `brk`
+- `black` → b l k → `brk`
 
-Layouts and themes are JSON, loaded user directory first, then assetsDropping a file with the
-same id into the app's `files/layouts/` overrides the bundled one; deleting it restores the default.
+Translated meanings do not have this relationship.
 
+Approximately 10,000 of the original 37,000 entries are discarded.
+
+Both dictionaries are retrieved during the build by `scripts/fetch_dictionaries.sh` and included in the APK.
+
+They are imported as user dictionaries rather than baked into `mozc.data`.
+
+Adding them to Mozc's stem dictionary would require modifying its Bazel dictionary sources, meaning that every dictionary update would require rebuilding 18 MB of native data.
+
+Instead, dictionary import runs once in the background during the first launch.
+
+`IMPORT_USER_DICTIONARY` handles TSV parsing, replacement of dictionaries with the same name, immediate reloading, and persistence.
+
+### User Dictionary
+
+Words can be added, edited, and deleted individually through Settings → User Dictionary.
+
+Part-of-speech categories can be selected from the 45 types accepted by Mozc's TSV format.
+
+This version of Mozc does not provide a per-word dictionary API. `SEND_USER_DICTIONARY_COMMAND` is reserved, and the only available entry point is `IMPORT_USER_DICTIONARY`, which replaces an entire dictionary by name.
+
+Therefore, the application maintains its own authoritative copy of the dictionary entries and resubmits the entire dictionary whenever an edit is made.
+
+For personal dictionaries, the cost of rewriting the entire dictionary is negligible. It also means that adding, editing, and deleting words all use the same operation. Passing an empty dictionary removes the entire dictionary.
+
+### Typing Correction
+
+The OSS version of Mozc does not include typing correction.
+
+The upstream implementation retains the prediction-side integration:
+
+- It calls `SupplementalModelInterface::CorrectComposition`.
+- It looks up the corrected reading in the dictionary.
+- It marks the resulting candidates with `TYPING_CORRECTION`.
+
+However, the model itself is kept internally by upstream. The OSS build always uses `SupplementalModelStub`, which returns `nullopt`.
+
+This project adds `TypingCorrectionModel` in `patches/0001` and replaces the stub with it. The surrounding correction infrastructure remains unchanged.
+
+Three types of hypotheses are generated:
+
+| Type | Example |
+|---|---|
+| Flick direction error (different vowels on the same key) | `ありがとお` → `ありがとう` |
+| Missing small `っ` | `がこ` → `がっこ` |
+| Adjacent transposition | `にほんこ` → `にほんご` |
+
+Distances are calculated using the actual key layout. This means flick direction errors are ranked according to the physical distance between the intended and actual touch positions.
+
+The keyboard geometry is generated alongside the layout by `scripts/gen_flick_layout.py`, ensuring that both remain consistent.
+
+Dakuten, handakuten, and small-kana errors are not handled by this correction model. Instead, they are handled by `kana_modifier_insensitive_conversion`, which is enabled in both Request and Config.
+
+This mechanism simply broadens dictionary lookup and therefore introduces no additional model-generation cost.
+
+The number of correction candidates is limited to six.
+
+The caller performs all aggregation operations — unigram, realtime, bigram, and number — for each correction candidate. Desktop measurements show that this takes approximately 5 ms per candidate.
+
+Increasing the limit to 12 made prediction approximately six times slower.
+
+Candidates are allocated according to plausibility rather than generation order. Direction errors in the kana entered immediately before the correction receive the highest priority.
+
+Using generation order alone can exhaust the candidate budget before later generators are evaluated, causing useful corrections such as `がう` → `がっこ` or `ありがとお` → `ありがとう` to be omitted.
+
+Both `Config.use_typing_correction` and `use_kana_modifier_insensitive_conversion` are disabled by default, so the client explicitly enables them through `SET_CONFIG`.
+
+### Candidate Ordering
+
+Candidates are divided into four groups. Their internal ordering is preserved exactly as returned by the engine.
+
+1. Exact matches from Mozc
+2. Exact matches from bundled and user dictionaries
+3. Non-exact Mozc candidates (predictions)
+4. Non-exact dictionary candidates
+
+Mozc's mobile prediction engine mixes exact conversions and predictions that assume the user will continue typing, ranking them together by cost.
+
+Without additional ordering, input such as `でんわ` may produce `電話番号` above `電話`.
+
+Candidate groups are identified using `all_candidate_words`.
+
+The `key` field is only set when a candidate's reading differs from the current input, while the `USER_DICTIONARY` attribute indicates dictionary-derived candidates.
+
+### Left Context
+
+When confirmed text exists to the left of the cursor, it is passed to Mozc through `Context.preceding_text`.
+
+Mozc converts this into a history segment and uses it to influence candidate ranking.
+
+However, upstream only restores history for numbers and alphabetic characters. Japanese left-side context is discarded.
+
+Since Japanese text is the most common case on mobile devices, this meant that most conversions effectively had no contextual information.
+
+`patches/0004` extends history restoration to kanji and katakana. It also adds a rewriter that promotes particle-starting candidates when the left context behaves like a noun.
+
+For example:
+
+- `東京` followed by `にいきます` should favor `に行きます` over `に活きます`.
+- `彼` followed by `になった` should favor `になった` over `担った`.
+
+The implementation is intentionally conservative.
+
+It only promotes candidates that are already present near the top of the list. It does not invent new answers, but only resolves close rankings.
+
+Trailing hiragana is not treated as a noun, since it frequently represents particles or inflectional endings in confirmed text.
+
+Password fields only pass their input type. Their actual contents are never passed as context.
+
+## Customization
+
+Layouts and themes are defined in JSON.
+
+The loading order is user directory → bundled assets.
+
+Placing a file with the same ID in the application's `files/layouts/` directory overrides the bundled version. Deleting that file restores the default layout.
+
+```text
+files/layouts/flick_kana.json    Layout (key positions, flick mappings, behavior)
+files/themes/default_dark.json   Colors, key height, corner radius, haptics, key fills
 ```
-files/layouts/flick_kana.json    key placement, flick assignments, actions
-files/themes/default_dark.json   colours, key height, corner radius, haptics, key fill
-```
 
-### Appearance (per device)
+### Appearance and Keyboard Settings (Per Device)
 
-A theme is a look you can hand to someone else; these are choices about this particular device, so
-they live in SharedPreferences rather than in a theme file.
+Themes represent portable visual configurations, while these settings represent device-specific preferences. Therefore, they are stored in SharedPreferences rather than in theme files.
 
-- Pure black a `#000000` panel, so an OLED switches those pixels off. The dark palette is used
-  even under a light system theme, since light labels on black are what the mode is for.
-- Keyboard background image the chosen image is *copied* into the app's own files. The IME
-  runs in a process that never held the SAF grant, and the original can be deleted or unmounted.
-  Opacity is adjustable, 45% by default.
-- Keyboard height a multiplier on the theme's key height rather than an absolute value, so it
-  composes with whatever theme is active.
-- Flick guide by default a key shows a single bubble with what releasing now would type. The
-  full cross of four directions is still available; it teaches the layout at the cost of covering
-  the four neighbouring keys.
+- **Pure Black:** Sets the background to `#000000`. On OLED displays, black pixels are turned off. The dark color scheme is used even when the system is in light mode, since light labels are required on a black background.
+- **Keyboard Background Image:** Selected images are copied into the application's private files directory. The IME runs in a separate process that does not have access to the SAF permission granted to the main application, and the original file may be deleted later. Opacity can be adjusted, with a default of 45%.
+- **Keyboard Height:** Configured as a multiplier of the theme's height rather than an absolute value, allowing it to work consistently with any theme.
+- **Flick Preview:** By default, only the character that will be entered when the finger is released is displayed. The traditional four-direction preview is also available. While it helps users learn the layout, it covers all four adjacent keys that they may want to see.
 
-Keys are drawn without a filly default: the label already says where the key is, so an outline
-around each one costs contrast and gets in the way of a background image. Set `flatKeys` to `false`
-in a theme for the older filled look.
+Keys are transparent by default.
 
-### The candidate strip when idle
+When a background image is used, individual key fills add little information while reducing contrast and obscuring the image.
 
-With nothing to convert, the strip offers the clipboard and undo — the two things Gboard puts
-there, and the two that are otherwise unreachable without leaving the keyboard.
+To restore the traditional filled-key appearance, set `flatKeys` to `false` in the theme.
 
-Clipboard history is held in memory onlyand deliberately so. Everything else this keyboard
-remembers is written to disk under a Keystore key, but the clipboard is different in kind: it is
-where password managers put passwords, and none of it was typed here on purpose. Clips the source
-marked sensitive are not recorded at all.
+### Candidate Bar When No Candidates Are Available
+
+When there is nothing to convert, the candidate bar displays the clipboard and an Undo action.
+
+These are two features that Gboard also places in this area and that are otherwise difficult to access without leaving the keyboard.
+
+Clipboard history is stored in memory only.
+
+This is intentional. Unlike other user data stored by this application, which is encrypted on disk using Android Keystore keys, clipboard contents have a different security profile.
+
+The clipboard is a place where password managers and other applications may temporarily place sensitive information. Furthermore, clipboard contents are not necessarily text entered through this keyboard.
+
+Clipboard contents marked as sensitive are never recorded.
 
 ## Privacy
 
-Everything the keyboard stores about what the user types is encrypted at rest with a key held in
-the Android Keystore, where on devices with a secure element it cannot be extracted:
+All data derived from user input that the keyboard stores is encrypted using Android Keystore keys.
 
-| File                            | Written by                 |
-| ------------------------------- | -------------------------- |
-| `files/user_dictionary.enc`     | the user dictionary editor |
-| `files/mozc/user_dictionary.db` | mozc                       |
-| `files/mozc/.history.db`        | mozc's conversion learning |
+On devices with a Secure Element, the keys cannot be extracted.
 
-mozc already encrypts its history, but its Linux `PasswordManager` — which Android would otherwise
-inherit, since Android is Linux — writes the key in plain text next to the data it protects.
-`patches/0002` replaces that with a key injected from the Java side and sealed by the Keystore, and
-extends the same encryption to the user dictionary, which had none.
+| File | Writer |
+|---|---|
+| `files/user_dictionary.enc` | User dictionary editor |
+| `files/mozc/user_dictionary.db` | Mozc |
+| `files/mozc/.history.db` | Mozc conversion learning |
 
-`android:allowBackup="false"` keeps all of it out of cloud backup.
+Mozc already encrypts its history. However, the Linux version's `PasswordManager`, which Android inherits, stores its encryption key in plaintext in the same directory as the data it is supposed to protect.
 
-## Known gaps
+`patches/0002` replaces this with a key derived from Android Keystore and injected from the Java side. The same mechanism is also extended to the user dictionary, which was previously unencrypted.
 
-- Gboard's second symbol page (`!?#`) is not implemented; that key currently returns to kana.
+The application sets `android:allowBackup="false"`, ensuring that none of this data is included in cloud backups.
 
-## Licence
+## Unimplemented Features and Known Limitations
 
-- This project: Apache License 2.0
-- `third_party/mozc`: BSD 3-Clause (Google Inc.)
-- Bundled `mozc.data`: derived from mozc's OSS dictionary; see upstream
-  `data/dictionary_oss/README.txt` for the licences of its constituent parts
-- Bundled icons: [Bootstrap Icons](https://icons.getbootstrap.com), MIT
+- The second page of `!?#` on Gboard's symbol layout has not been implemented. That position currently returns to the kana layout.
 
-See [NOTICE](NOTICE) for the full attributions, including the terms of the bundled dictionaries.
+## License
+
+- Main application and project code: GNU General Public License v3.0 (GPL-3.0)
+- Code derived from `zinna-ime`: Apache License 2.0 terms and copyright notices are retained
+- `third_party/mozc`: BSD 3-Clause License (Google Inc.)
+- Bundled dictionary `mozc.data`: Derived from the Mozc OSS dictionary. See the upstream `data/dictionary_oss/README.txt` for the licenses of individual components.
+- Bundled icons: [Bootstrap Icons](https://icons.getbootstrap.com), MIT License
+
+Newly written and modified code is distributed under GPL-3.0, while the original license obligations applicable to upstream code and third-party components remain in effect.
+
+For the full licensing terms, including bundled dictionary conditions, see [NOTICE](NOTICE) and the respective license documents for each component.
